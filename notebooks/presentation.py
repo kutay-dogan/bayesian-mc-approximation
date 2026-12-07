@@ -1,7 +1,10 @@
 import marimo
 
 __generated_with = "0.25.2"
-app = marimo.App(width="medium", app_title="Computing Posterior Expectations and Monte Carlo Error")
+app = marimo.App(
+    width="medium",
+    app_title="Computing Posterior Expectations and Monte Carlo Error",
+)
 
 
 @app.cell
@@ -76,6 +79,7 @@ def _():
         se = np.sqrt((wn**2 * (hv - est[:, None]) ** 2).sum(1))
         ess = 1 / (wn**2).sum(1)
         return est, se, ess, wn
+
     return (
         C_BAD,
         C_DIRECT,
@@ -128,7 +132,7 @@ def _(mo):
 
     - $h(\theta)=\theta$ → posterior mean
     - $h(\theta)=\mathbf 1\{\theta>c\}$ → posterior probability $P(\theta>c\mid y)$ (indicator: 1 if true, 0 otherwise)
-    - Usually no closed form → replace the integral by an **average over random draws**
+    - Usually no closed form in realistic models → replace the integral by an **average over random draws**
     - Every such average has a random **Monte Carlo error**, which we must measure and report
     """)
     return
@@ -169,7 +173,10 @@ def _(mo):
     bm_n = mo.ui.slider(1, 100, step=1, value=10, label="Votes $n$", show_value=True)
     bm_y = mo.ui.slider(0, 100, step=1, value=9, label="Likes $y$", show_value=True)
     bm_c = mo.ui.slider(0.5, 0.98, step=0.01, value=0.9, label="Threshold $c$", show_value=True)
-    return bm_a, bm_b, bm_c, bm_n, bm_y
+
+    q_choice = mo.ui.radio(["Posterior mean", "Tail probability"], value="Tail probability",
+                           label="Quantity estimated in the charts below", inline=True)
+    return bm_a, bm_b, bm_c, bm_n, bm_y, q_choice
 
 
 @app.cell
@@ -186,7 +193,26 @@ def _(bm_a, bm_b, bm_c, bm_n, bm_y, stats):
 
 
 @app.cell(hide_code=True)
-def _(A_POST, B_POST, C_INK, C_THR, C_TAIL, POST, TRUE, Y_OBS, alt, bm_a, bm_b, bm_c, bm_n, bm_y, mo, np, pl):
+def _(
+    A_POST,
+    B_POST,
+    C_INK,
+    C_TAIL,
+    C_THR,
+    POST,
+    TRUE,
+    Y_OBS,
+    alt,
+    bm_a,
+    bm_b,
+    bm_c,
+    bm_n,
+    bm_y,
+    mo,
+    np,
+    pl,
+    q_choice,
+):
     _x = np.linspace(0.001, 0.999, 400)
     _d = pl.DataFrame({"theta": _x, "density": POST.pdf(_x)})
     _chart = (
@@ -205,22 +231,18 @@ def _(A_POST, B_POST, C_INK, C_THR, C_TAIL, POST, TRUE, Y_OBS, alt, bm_a, bm_b, 
     - These are the **ground truth** for all sections below
     - Defaults reproduce the report
     """)], align="center", justify="start", gap=2),
+        q_choice
     ])
+
+
     return
-
-
-@app.cell
-def _(mo):
-    q_choice = mo.ui.radio(["Posterior mean", "Tail probability"], value="Tail probability",
-                           label="Quantity estimated in the charts below", inline=True)
-    q_choice
-    return (q_choice,)
 
 
 @app.cell
 def _(C_THR):
     def h_of(q):
         return (lambda t: t) if q == "Posterior mean" else (lambda t: (t > C_THR).astype(float))
+
     return (h_of,)
 
 
@@ -257,7 +279,22 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(A_POST, B_POST, C_DIRECT, C_MUT, SIGMA, TRUE, alt, dir_S, dir_seed, h_of, mo, np, pl, q_choice):
+def _(
+    A_POST,
+    B_POST,
+    C_DIRECT,
+    C_MUT,
+    SIGMA,
+    TRUE,
+    alt,
+    dir_S,
+    dir_seed,
+    h_of,
+    mo,
+    np,
+    pl,
+    q_choice,
+):
     _rng = np.random.default_rng(int(dir_seed.value))
     _q = q_choice.value
     _hv = h_of(_q)(_rng.beta(A_POST, B_POST, dir_S.value))
@@ -304,16 +341,38 @@ def _(mo):
     $$
 
     - Weight = posterior density ÷ proposal density
+    - **Rule on $q$ (Support condition):** $q$ must be able to reach everywhere $p$ can reach ($q(\theta) > 0$ wherever $p(\theta\mid y) > 0$)
     - Proposal over-samples a region → small weights; under-samples → large weights
 
     $$
-    \hat\mu_h^{\,\mathrm{IS}}=\frac{\sum_s\tilde w_s\,h(\theta^{(s)})}{\sum_s\tilde w_s},
-    \qquad
-    \operatorname{ESS}_{\mathrm{IS}}=\frac{(\sum_s\tilde w_s)^2}{\sum_s\tilde w_s^{2}}
+    \hat\mu_h^{\,\mathrm{IS}}=\frac{\sum_s\tilde w_s\,h(\theta^{(s)})}{\sum_s\tilde w_s}
     $$
 
-    - Self-normalised: numerator = weighted sum of $h$, denominator = sum of weights → unknown normalising constant cancels
+    - Self-normalised: numerator = weighted sum of $h$, denominator = sum of weights → unknown normalising constant $Z$ cancels
+      - $\tilde p(\theta^{(s)}) = p(y\mid\theta^{(s)})\,p(\theta^{(s)}) = Z\,p(\theta^{(s)}\mid y)$: unnormalised posterior at draw $s$ (computable, off by unknown constant $Z$)
+      - $w_s = \dfrac{p(\theta^{(s)}\mid y)}{q(\theta^{(s)})}$: exact weight of draw $s$ (unknown because $Z$ is unknown)
+      - $\tilde w_s = \dfrac{\tilde p(\theta^{(s)})}{q(\theta^{(s)})} = Z\,w_s$: unnormalised weight of draw $s$ (computable)
+      - $w_r, \tilde w_r$: the same weights for draw $r$, where $r = 1,\dots,S$ sums over all draws
+      - $\bar w_s$: normalised weight of draw $s$ (all $\bar w_s$ sum to $1$)
+
+    $$
+    \bar w_s = \frac{\tilde w_s}{\sum_{r=1}^S \tilde w_r} = \frac{Z\,w_s}{Z\sum_{r=1}^S w_r} = \frac{w_s}{\sum_{r=1}^S w_r},
+    \qquad
+    \hat\mu_h^{\,\mathrm{IS}} = \sum_{s=1}^S \bar w_s\,h(\theta^{(s)})
+    $$
+
+    - MCSE: weighted spread of $h(\theta^{(s)})$ around $\hat\mu_h^{\,\mathrm{IS}}$; reduces to $\approx \hat\sigma_h/\sqrt{S}$ when all weights are equal
+
+    $$
+    \operatorname{MCSE}\big(\hat\mu_h^{\,\mathrm{IS}}\big) = \sqrt{\sum_{s=1}^{S} \bar w_s^{\,2}\,\big\{h(\theta^{(s)}) - \hat\mu_h^{\,\mathrm{IS}}\big\}^2}
+    $$
+
     - Kish ESS: $S$ if all weights equal, 1 if one draw has all the weight
+
+    $$
+    \operatorname{ESS}_{\mathrm{IS}} = \frac{\left(\sum_s \tilde w_s\right)^2}{\sum_s \tilde w_s^{2}} = \frac{1}{\sum_s \bar w_s^{2}}
+    $$
+
     - **Finite variance** needs heavier tails than the posterior: for $\operatorname{Beta}(a_q,b_q)$, need $a_q<2a'$ and $b_q<2b'$
     - Best proposal depends on the **quantity**: $q^\ast\propto|h(\theta)-\mu_h|\,p(\theta\mid y)$ → for a tail probability, put ~half the draws above $c$
     """)
@@ -335,8 +394,28 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(
-    A_POST, B_POST, C_BAD, C_INK, C_IS, C_THR, POST, SIGMA, TRUE, alt, h_of, is_S, is_aq, is_bq, is_preset, md_table,
-    mo, np, pl, q_choice, snis, stats,
+    A_POST,
+    B_POST,
+    C_BAD,
+    C_INK,
+    C_IS,
+    C_THR,
+    POST,
+    SIGMA,
+    TRUE,
+    alt,
+    h_of,
+    is_S,
+    is_aq,
+    is_bq,
+    is_preset,
+    md_table,
+    mo,
+    np,
+    pl,
+    q_choice,
+    snis,
+    stats,
 ):
     _aq, _bq = is_preset.value if is_preset.value is not None else (is_aq.value, is_bq.value)
     _q = q_choice.value
@@ -382,15 +461,16 @@ def _(
         mo.hstack([is_aq, is_bq], justify="start", gap=2),
         mo.hstack([_c1, _c2], justify="start", gap=2),
         mo.callout(mo.md(
-            f"Finite variance: $a_q={_aq:g}<{2*A_POST:g}$ and $b_q={_bq:g}<{2*B_POST:g}$ → **{'yes' if _finite else 'NO – variance is infinite'}**. "
-            f"Largest 1% of draws carry **{_top:.0f}%** of the total weight."), kind="success" if _finite else "danger"),
-        mo.hstack([md_table(_tbl), mo.md("""
+            rf"Finite variance ($\int p^2/q\,d\theta < \infty$): need $a_q<{2*A_POST:g}$ and $b_q<{2*B_POST:g}$ "
+            rf"(here $a_q={_aq:g}$, $b_q={_bq:g}$) → **{'yes' if _finite else 'NO – true variance is infinite (reported MCSE is still finite, but untrustworthy)'}**. "
+            rf"Largest 1% of draws carry **{_top:.0f}%** of the total weight."), kind="success" if _finite else "danger"),
+        mo.hstack([md_table(_tbl), mo.md(r"""
     **Try:**
 
-    - *Narrow*: weights look even, but reported MCSE ≪ actual SD, coverage collapses
+    - *Narrow*: weights look even, but true variance is infinite → simulation MCSE stays finite yet ≪ actual SD, coverage collapses
     - *Uniform*: many wasted draws, small ESS
-    - *Tail* + tail probability: RelEff > 1 → better than direct sampling
-    - *Tail* + posterior mean: poor → choose the proposal for the **quantity**
+    - *Tail* + tail probability: shifted near $c=0.9$ (~half the draws above $c$, finite variance) → RelEff > 1, better than direct sampling
+    - *Tail* + posterior mean: poor → optimal proposal $q^\ast \propto |h(\theta)-\mu_h|\,p(\theta\mid y)$ depends on the **quantity**
     """)], align="start", justify="start", gap=2),
     ])
     return
@@ -461,8 +541,25 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(
-    A_POST, B_POST, C_INK, C_MCMC, C_MUT, TRUE, alt, autocorr, geyer_ess, h_of, mc_S, mc_burn, mc_seed, mc_start,
-    mc_step, mo, np, pl, q_choice, rw_metropolis,
+    A_POST,
+    B_POST,
+    C_MCMC,
+    C_MUT,
+    TRUE,
+    alt,
+    autocorr,
+    geyer_ess,
+    h_of,
+    mc_S,
+    mc_burn,
+    mc_seed,
+    mc_start,
+    mc_step,
+    mo,
+    np,
+    pl,
+    q_choice,
+    rw_metropolis,
 ):
     _rng = np.random.default_rng(int(mc_seed.value))
     _ch, _acc = rw_metropolis(A_POST, B_POST, mc_step.value, 1, mc_S.value, mc_burn.value, mc_start.value, _rng)
@@ -511,7 +608,19 @@ def _(A_POST, B_POST, geyer_ess, np, rw_metropolis):
 
 
 @app.cell(hide_code=True)
-def _(C_BAD, C_MCMC, C_MUT, GRID_ACC, GRID_EFF, GRID_STEPS, alt, mc_step, mo, np, pl):
+def _(
+    C_BAD,
+    C_MCMC,
+    C_MUT,
+    GRID_ACC,
+    GRID_EFF,
+    GRID_STEPS,
+    alt,
+    mc_step,
+    mo,
+    np,
+    pl,
+):
     _d = pl.concat([
         pl.DataFrame({"step": GRID_STEPS, "value": GRID_EFF, "measure": "ESS / S (efficiency)"}),
         pl.DataFrame({"step": GRID_STEPS, "value": GRID_ACC, "measure": "Acceptance rate"}),
@@ -562,7 +671,19 @@ def _(mo):
 
 
 @app.cell
-def _(A_POST, B_POST, cmp_R, cmp_S, geyer_ess, h_of, mc_step, np, q_choice, rw_metropolis, snis):
+def _(
+    A_POST,
+    B_POST,
+    cmp_R,
+    cmp_S,
+    geyer_ess,
+    h_of,
+    mc_step,
+    np,
+    q_choice,
+    rw_metropolis,
+    snis,
+):
     # every method on the same posterior, R independent runs each
     _rng = np.random.default_rng(2026)
     _R, _S = cmp_R.value, cmp_S.value
@@ -583,7 +704,21 @@ def _(A_POST, B_POST, cmp_R, cmp_S, geyer_ess, h_of, mc_step, np, q_choice, rw_m
 
 
 @app.cell(hide_code=True)
-def _(CMP, C_BAD, C_DIRECT, C_IS, C_MCMC, C_TAIL, TRUE, alt, cmp_R, cmp_S, md_table, mo, np, pl, q_choice):
+def _(
+    CMP,
+    C_BAD,
+    C_DIRECT,
+    C_IS,
+    C_MCMC,
+    C_TAIL,
+    TRUE,
+    alt,
+    cmp_R,
+    cmp_S,
+    np,
+    pl,
+    q_choice,
+):
     _q = q_choice.value
     _vd = CMP["Direct sampling"][0].var(ddof=1)
     _rows = []
@@ -661,7 +796,20 @@ def _(A_POST, B_POST, TRUE, h_of, mc_step, np, q_choice, rw_metropolis, snis):
 
 
 @app.cell(hide_code=True)
-def _(CONV, C_DIRECT, C_IS, C_MCMC, C_MUT, C_TAIL, SIGMA, S_GRID, alt, mo, np, pl, q_choice):
+def _(
+    CONV,
+    C_DIRECT,
+    C_IS,
+    C_MCMC,
+    C_MUT,
+    C_TAIL,
+    SIGMA,
+    S_GRID,
+    alt,
+    np,
+    pl,
+    q_choice,
+):
     _rows = [(n, s, v) for n, vals in CONV.items() for s, v in zip(S_GRID, vals)]
     _rows += [("Theory √(σ²/S)", s, float(SIGMA[q_choice.value] / np.sqrt(s))) for s in S_GRID]
     _df = pl.DataFrame(_rows, schema=["method", "S", "rmse"], orient="row")
