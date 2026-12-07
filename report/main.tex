@@ -1,0 +1,354 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,mathtools,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{setspace}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\setstretch{1.05}
+\setlength{\parindent}{1.3em}
+\setlength{\parskip}{0.12em}
+\setlength{\headheight}{15pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[R]{\small Computing Posterior Expectations and Monte Carlo Error}
+\fancyfoot[C]{\thepage}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue}
+\newcommand{\Normal}{\mathcal{N}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\BetaD}{\operatorname{Beta}}
+\newcommand{\Bin}{\operatorname{Binomial}}
+\newcommand{\MCSE}{\operatorname{MCSE}}
+\newcommand{\ESS}{\operatorname{ESS}}
+\newcommand{\1}{\mathbf{1}}
+
+\title{\textbf{Computing Posterior Expectations and\\ Assessing Monte Carlo Error}\\[0.3em]
+\large Direct Sampling, Importance Sampling, and Markov Chain Monte Carlo}
+\author{Kutay Doğan \\ Yağmur Deniz Gülbaz}
+\date{6 December 2026}
+
+\AtBeginDocument{%
+  \setlength{\abovedisplayskip}{6pt}%
+  \setlength{\belowdisplayskip}{6pt}%
+  \setlength{\abovedisplayshortskip}{3pt}%
+  \setlength{\belowdisplayshortskip}{4pt}%
+}
+
+\begin{document}
+\maketitle
+\vspace{-1.7em}
+
+\begin{abstract}
+Most quantities reported from a Bayesian analysis, such as posterior means and posterior probabilities, are expectations under the posterior distribution. When these expectations cannot be computed in closed form, they are approximated by Monte Carlo methods, and every such approximation carries a Monte Carlo error. This report compares three ways of computing the same posterior expectations: direct sampling from the posterior, importance sampling, and Markov chain Monte Carlo (MCMC). A conjugate beta--binomial model provides exact benchmark values, so the true error of each method can be measured. We explain how the transition mechanism, stationary distribution, and ergodic averages of a Markov chain justify MCMC, show how the choice of proposal affects importance weights, and show how autocorrelation reduces the effective sample size of a Markov chain. A simulation study with 1000 independent runs of each method compares Monte Carlo standard errors and checks whether the errors reported within a single run can be trusted.
+\end{abstract}
+
+\section{Introduction}
+In this report, we study how posterior quantities are computed numerically and how precise these computations are. A Bayesian analysis summarizes the posterior distribution $p(\theta\mid y)$ through expectations of the form
+\begin{equation}
+ \mu_h=\E\{h(\theta)\mid y\}=\int h(\theta)\,p(\theta\mid y)\,d\theta .
+ \label{eq:target}
+\end{equation}
+Choosing $h(\theta)=\theta$ gives the posterior mean, and choosing $h(\theta)=\1\{\theta>c\}$ gives the posterior probability $P(\theta>c\mid y)$. Except in simple models, these integrals have no closed form. Monte Carlo methods replace the integral by an average over random draws, and the resulting estimate differs from $\mu_h$ by a random \emph{Monte Carlo error} that depends on the method and on the number of draws \cite{robertcasella2004,gelmanetal2013}.
+
+The research question is: \emph{how do direct Monte Carlo, importance sampling, and Markov chain Monte Carlo differ in the precision they achieve when estimating the same posterior quantity?} To answer it, we use a model in which the exact answer is known. We continue the movie example of our previous report: a movie receives $y=9$ likes from $n=10$ votes, and its approval probability $\theta$ has a $\BetaD(7,3)$ prior. Because the beta--binomial model is conjugate, the posterior and both target quantities are available analytically, and the error of every Monte Carlo estimate can be measured exactly.
+
+Section~\ref{sec:benchmark} derives the analytical benchmark. Sections~\ref{sec:direct}--\ref{sec:mcmc} present direct sampling, importance sampling, and MCMC, together with the theory that justifies each and the way each reports its own Monte Carlo error. Section~\ref{sec:study} compares the three methods in a simulation study, and Section~\ref{sec:discussion} discusses the results and their limits.
+
+\section{An Analytical Benchmark}
+\label{sec:benchmark}
+\subsection{The conjugate beta--binomial posterior}
+Let $Y\mid\theta\sim\Bin(n,\theta)$ and $\theta\sim\BetaD(a,b)$. Multiplying the likelihood by the prior gives
+\begin{equation}
+ p(\theta\mid y)\ \propto\ \theta^{y}(1-\theta)^{n-y}\,\theta^{a-1}(1-\theta)^{b-1}
+ =\theta^{a+y-1}(1-\theta)^{b+n-y-1},
+ \label{eq:kernel}
+\end{equation}
+which is the kernel of a Beta distribution. Hence
+\begin{equation}
+ \theta\mid y\sim\BetaD(a+y,\ b+n-y)=\BetaD(16,4)
+ \label{eq:posterior}
+\end{equation}
+for $a=7$, $b=3$, $y=9$, and $n=10$. The posterior is \emph{conjugate}: it belongs to the same family as the prior, so every quantity of interest can be computed exactly.
+
+\subsection{The two target quantities}
+With $a'=a+y=16$ and $b'=b+n-y=4$, the posterior mean and variance are
+\begin{equation}
+ \E(\theta\mid y)=\frac{a'}{a'+b'}=0.8,\qquad
+ \Var(\theta\mid y)=\frac{a'b'}{(a'+b')^2(a'+b'+1)}=0.0076,
+ \label{eq:moments}
+\end{equation}
+so the posterior standard deviation is $0.0873$. The second target is the probability that the movie's true approval exceeds $c=0.9$:
+\begin{equation}
+ P(\theta>c\mid y)=1-I_c(a',b')=0.1150,
+ \label{eq:tail}
+\end{equation}
+where $I_c(a',b')$ is the regularized incomplete beta function, the cumulative distribution function of $\BetaD(a',b')$. These two values serve as the ground truth for the rest of the report. The two quantities behave differently: the mean depends on the whole posterior, whereas the tail probability depends on a region that holds only about 11\% of the posterior mass, which makes it harder to estimate precisely.
+
+\section{Direct Monte Carlo Sampling}
+\label{sec:direct}
+If independent draws $\theta^{(1)},\ldots,\theta^{(S)}$ can be generated from the posterior itself, the natural estimator of Equation~\eqref{eq:target} is the sample average
+\begin{equation}
+ \widehat\mu_h=\frac1S\sum_{s=1}^{S}h\big(\theta^{(s)}\big).
+ \label{eq:direct}
+\end{equation}
+By the law of large numbers, $\widehat\mu_h\to\mu_h$ as $S\to\infty$. By the central limit theorem, $\widehat\mu_h$ is approximately normal with variance $\sigma_h^2/S$, where $\sigma_h^2=\Var\{h(\theta)\mid y\}$. The \emph{Monte Carlo standard error} (MCSE) is therefore estimated by
+\begin{equation}
+ \MCSE(\widehat\mu_h)=\frac{\widehat\sigma_h}{\sqrt S},
+ \label{eq:mcse-direct}
+\end{equation}
+where $\widehat\sigma_h$ is the sample standard deviation of the $h(\theta^{(s)})$. For the tail probability, $h$ is an indicator, so $\sigma_h^2=p(1-p)$ with $p=P(\theta>c\mid y)$.
+
+Two properties are important. First, the error decreases at the rate $1/\sqrt S$ regardless of the dimension of $\theta$: halving the error requires four times as many draws. Second, Equation~\eqref{eq:mcse-direct} gives the error from the same draws used for the estimate, so precision can be reported without knowing the true answer. With $S=5000$, the ideal standard errors are $0.0873/\sqrt{5000}=0.0012$ for the mean and $\sqrt{0.115\cdot0.885/5000}=0.0045$ for the tail probability. Relative to the size of the quantity being estimated, the error for the tail probability ($0.0045/0.115\approx3.9\%$) is more than 25 times that for the mean ($0.0012/0.8\approx0.15\%$).
+
+Direct sampling is the benchmark against which the other methods are judged, because it uses independent draws from the exact target. Its limitation is that it requires a way to sample from the posterior, which is rarely available outside conjugate models.
+
+\section{Importance Sampling}
+\label{sec:is}
+\subsection{The importance sampling identity}
+Importance sampling draws from a \emph{proposal} distribution $q(\theta)$ that is easy to sample, and corrects for the mismatch with the posterior by weighting. For any $q$ that is positive wherever $p(\theta\mid y)$ is positive,
+\begin{equation}
+ \mu_h=\int h(\theta)\,\frac{p(\theta\mid y)}{q(\theta)}\,q(\theta)\,d\theta
+ =\E_q\{h(\theta)\,w(\theta)\},\qquad w(\theta)=\frac{p(\theta\mid y)}{q(\theta)}.
+ \label{eq:is-identity}
+\end{equation}
+The \emph{importance weight} $w(\theta)$ measures how much more (or less) likely a draw is under the posterior than under the proposal. Draws in regions that the proposal over-samples receive small weights; draws in regions it under-samples receive large weights.
+
+In practice the posterior is known only up to its normalizing constant, $p(\theta\mid y)\propto\tilde p(\theta)=p(y\mid\theta)p(\theta)$. Using unnormalized weights $\tilde w_s=\tilde p(\theta^{(s)})/q(\theta^{(s)})$ for draws $\theta^{(s)}\sim q$, the \emph{self-normalized} importance sampling estimator is
+\begin{equation}
+ \widehat\mu_h^{\,\mathrm{IS}}=\frac{\sum_{s=1}^{S}\tilde w_s\,h(\theta^{(s)})}{\sum_{s=1}^{S}\tilde w_s}
+ =\sum_{s=1}^{S}\bar w_s\,h(\theta^{(s)}),\qquad
+ \bar w_s=\frac{\tilde w_s}{\sum_{r}\tilde w_r}.
+ \label{eq:snis}
+\end{equation}
+The unknown constant cancels in the ratio. The estimator is consistent, but it has a small bias of order $1/S$ because it is a ratio of two averages \cite{owen2013}.
+
+\subsection{Monte Carlo error and effective sample size}
+A delta-method argument gives the estimated Monte Carlo standard error
+\begin{equation}
+ \MCSE\big(\widehat\mu_h^{\,\mathrm{IS}}\big)=\sqrt{\sum_{s=1}^{S}\bar w_s^{\,2}\,\big\{h(\theta^{(s)})-\widehat\mu_h^{\,\mathrm{IS}}\big\}^2 }.
+ \label{eq:mcse-is}
+\end{equation}
+When the weights are uneven, a few draws dominate the sum and the estimate rests on little information. This is summarized by Kish's \emph{effective sample size} \cite{kish1965,owen2013},
+\begin{equation}
+ \ESS_{\mathrm{IS}}=\frac{\big(\sum_s\tilde w_s\big)^2}{\sum_s\tilde w_s^{\,2}}=\frac{1}{\sum_s\bar w_s^{\,2}},
+ \label{eq:kish}
+\end{equation}
+which equals $S$ when all weights are equal and approaches 1 when a single draw carries all the weight. $\ESS_{\mathrm{IS}}$ does not depend on $h$, so it is only a rough guide; the actual efficiency also depends on the quantity being estimated.
+
+\subsection{How the proposal affects the weights}
+The variance of importance sampling is finite only if $\int p(\theta\mid y)^2/q(\theta)\,d\theta<\infty$, which requires the proposal to have \emph{heavier tails} than the posterior. For a $\BetaD(a_q,b_q)$ proposal and the $\BetaD(a',b')$ posterior, the integrand behaves like $\theta^{2a'-a_q-1}(1-\theta)^{2b'-b_q-1}$ near the boundaries, so the variance is finite if and only if
+\begin{equation}
+ a_q<2a'=32\qquad\text{and}\qquad b_q<2b'=8.
+ \label{eq:finite-var}
+\end{equation}
+We compare four proposals, shown in Figure~\ref{fig:is}(a):
+\begin{itemize}[leftmargin=1.5em,itemsep=0.1em]
+ \item \textbf{Prior} $\BetaD(7,3)$: wider than the posterior and shifted to the left; a natural default.
+ \item \textbf{Uniform} $\BetaD(1,1)$: very wide; it wastes many draws where the posterior is almost zero.
+ \item \textbf{Narrow} $\BetaD(80,20)$: same mean as the posterior but much less spread. It violates Equation~\eqref{eq:finite-var}, so the variance is infinite.
+ \item \textbf{Tail} $\BetaD(18,2)$: concentrated near $c=0.9$, designed for the tail probability. It satisfies Equation~\eqref{eq:finite-var}.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\textwidth]{IMG_8073.png}
+\caption{Importance sampling for the $\BetaD(16,4)$ posterior. (a)~Posterior and the four proposal densities; the dotted line marks $c=0.9$. (b)~Distribution of the importance weights (relative to their mean, log scale) in one run with $S=5000$ draws, with Kish's effective sample size.}
+\label{fig:is}
+\end{figure}
+
+Figure~\ref{fig:is}(b) shows the resulting weights in one run. The prior proposal produces fairly even weights: no weight exceeds 2.4 times the average, and the effective sample size is 3131 of 5000. The uniform proposal gives many draws almost no weight, because they fall where the posterior is negligible, and its effective sample size drops to 1494. The narrow proposal is the most deceptive: most of its weights are nearly equal, but because it almost never samples the posterior's left tail, the rare draws that land there receive enormous weights (up to 237 times the average). In that run the largest 1\% of draws carry 23\% of the total weight, and the effective sample size is only 200. The tail proposal deliberately under-samples the bulk of the posterior, so draws there receive large weights, but its weights remain bounded because its tails are heavy enough.
+
+\paragraph{Which proposal is best?} The best proposal depends on the quantity being estimated, not only on the posterior. For the self-normalized estimator, the asymptotic variance is minimized by
+\begin{equation}
+ q^\ast(\theta)\ \propto\ \big|h(\theta)-\mu_h\big|\,p(\theta\mid y)
+ \label{eq:optimal-q}
+\end{equation}
+\cite{owen2013}. For the posterior mean, $q^\ast$ resembles the posterior with extra mass in both tails, which is why a proposal slightly wider than the posterior works well. For the tail probability, $|h(\theta)-\mu_h|$ equals $1-p$ above $c$ and $p$ below it, so $q^\ast$ puts half of its mass above $c=0.9$, far more than the 11\% that the posterior itself puts there. The tail proposal $\BetaD(18,2)$ was chosen with this in mind: it places about 58\% of its mass above $0.9$. Importance sampling can therefore be \emph{more} precise than sampling from the posterior itself, which is the basis of its use as a variance reduction technique.
+
+\section{Markov Chain Monte Carlo}
+\label{sec:mcmc}
+Importance sampling becomes unreliable when no proposal resembles the posterior, which is common in high dimensions. MCMC avoids choosing a global proposal: it builds a sequence of dependent draws that gradually explores the posterior using only local moves and the unnormalized density $\tilde p$.
+
+\subsection{Transition mechanism}
+A Markov chain is a sequence $\theta^{(0)},\theta^{(1)},\ldots$ in which the distribution of the next state depends only on the current state. It is defined by a \emph{transition kernel} $K(\theta,\theta')$, the density of moving from $\theta$ to $\theta'$. The Metropolis algorithm \cite{metropolis1953,hastings1970} constructs such a kernel in two steps. From the current state $\theta$:
+\begin{enumerate}[leftmargin=1.5em,itemsep=0.1em]
+ \item propose $\theta^\ast=\theta+\varepsilon$, where $\varepsilon\sim\Normal(0,\delta^2)$ is a symmetric random-walk step with scale $\delta$;
+ \item accept the move with probability
+ \begin{equation}
+  \alpha(\theta,\theta^\ast)=\min\left\{1,\ \frac{\tilde p(\theta^\ast)}{\tilde p(\theta)}\right\},
+  \label{eq:accept}
+ \end{equation}
+ and otherwise stay at $\theta$.
+\end{enumerate}
+Moves to more probable states are always accepted, and moves to less probable states are accepted only sometimes. Only the ratio of posterior densities is needed, so the normalizing constant again cancels. Proposals outside $(0,1)$ have $\tilde p=0$ and are always rejected.
+
+\subsection{Stationary distribution}
+A distribution $\pi$ is \emph{stationary} for the kernel if a draw from $\pi$ followed by one transition is again distributed as $\pi$:
+\begin{equation}
+ \int \pi(\theta)\,K(\theta,\theta')\,d\theta=\pi(\theta').
+ \label{eq:stationary}
+\end{equation}
+The Metropolis kernel satisfies the stronger \emph{detailed balance} condition $p(\theta\mid y)K(\theta,\theta')=p(\theta'\mid y)K(\theta',\theta)$: in equilibrium, the flow from $\theta$ to $\theta'$ equals the flow back. Integrating both sides over $\theta$ gives Equation~\eqref{eq:stationary} with $\pi=p(\cdot\mid y)$, so the posterior is the stationary distribution of the chain. If, in addition, the chain can reach every region of positive posterior probability (irreducibility) and does not cycle periodically (aperiodicity), the distribution of $\theta^{(s)}$ converges to the posterior from any starting value \cite{robertcasella2004}. The early part of the chain, which still reflects the starting value, is discarded as \emph{burn-in}.
+
+\subsection{Ergodic averages and their error}
+The draws of a Markov chain are not independent, but averages along the chain still estimate posterior expectations. The \emph{ergodic theorem} states that, for an irreducible, aperiodic chain with stationary distribution $p(\theta\mid y)$,
+\begin{equation}
+ \bar h_S=\frac1S\sum_{s=1}^{S}h\big(\theta^{(s)}\big)\ \longrightarrow\ \E\{h(\theta)\mid y\}\qquad\text{as } S\to\infty,
+ \label{eq:ergodic}
+\end{equation}
+which is the Markov chain counterpart of the law of large numbers. Dependence affects the precision, not the limit. Under a Markov chain central limit theorem \cite{geyer1992},
+\begin{equation}
+ \Var(\bar h_S)\approx\frac{\sigma_h^2}{S}\,\tau,\qquad
+ \tau=1+2\sum_{k=1}^{\infty}\rho_k,
+ \label{eq:mc-clt}
+\end{equation}
+where $\rho_k$ is the autocorrelation of $h(\theta^{(s)})$ at lag $k$, and $\tau$ is the \emph{integrated autocorrelation time}. Comparing with direct sampling, a chain of length $S$ is as precise as
+\begin{equation}
+ \ESS_{\mathrm{MCMC}}=\frac{S}{\tau}
+ \label{eq:ess-mcmc}
+\end{equation}
+independent draws, and its Monte Carlo standard error is $\widehat\sigma_h/\sqrt{\ESS_{\mathrm{MCMC}}}$. Positive autocorrelation makes $\tau>1$ and the effective sample size smaller than $S$. Ignoring it, that is, using Equation~\eqref{eq:mcse-direct} on MCMC output, understates the true error. We estimate $\tau$ with Geyer's initial positive sequence estimator, which sums the sample autocorrelations in adjacent pairs and stops at the first non-positive pair \cite{geyer1992}.
+
+\subsection{How the proposal scale affects autocorrelation}
+The step size $\delta$ controls the trade-off between how often moves are accepted and how far they go. Figure~\ref{fig:mcmc} shows chains with $\delta=0.02$, $0.2$, and $1.0$, each run for 1000 burn-in and 5000 retained iterations.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\textwidth]{IMG_8074.png}
+\caption{Random-walk Metropolis chains targeting $\BetaD(16,4)$ with three proposal scales. (a)~Trace plots of one chain. (b)~Autocorrelation of $\theta$ by lag, averaged over 200 chains.}
+\label{fig:mcmc}
+\end{figure}
+
+With $\delta=0.02$, 93\% of proposals are accepted, but each step is tiny, so the chain wanders slowly: the lag-1 autocorrelation is 0.977 and it is still 0.79 at lag 10. With $\delta=1.0$, the proposals are bold but only 11\% are accepted; the chain stays at the same value for many iterations, giving long flat stretches in the trace plot and a lag-1 autocorrelation of 0.875. The intermediate step $\delta=0.2$ accepts 45\% of proposals, its autocorrelation drops below 0.02 by lag 10, and the trace looks like noise around the posterior. This agrees with the theoretical result that an acceptance rate of roughly 0.44 is optimal for one-dimensional random-walk Metropolis \cite{roberts1997}.
+
+\section{Simulation Study}
+\label{sec:study}
+\subsection{Design}
+Each method was used to estimate both $\E(\theta\mid y)$ and $P(\theta>0.9\mid y)$ from $S=5000$ draws: direct sampling from $\BetaD(16,4)$, self-normalized importance sampling with the four proposals of Section~\ref{sec:is}, and random-walk Metropolis with the three step sizes of Section~\ref{sec:mcmc}, each started at $\theta=0.5$ with 1000 burn-in iterations. Every method was repeated in $R=1000$ independent runs (random seed 2026). Because the true values are known, the standard deviation of the 1000 estimates measures the \emph{actual} Monte Carlo error of each method. This can be compared with the \emph{estimated} MCSE that each method reports from a single run, using Equations~\eqref{eq:mcse-direct}, \eqref{eq:mcse-is}, and the ESS-based error for MCMC. The relative efficiency $\mathrm{RelEff}=\Var(\text{direct})/\Var(\text{method})$ expresses each method's precision as a fraction of direct sampling: a value of 0.25 means that four times as many draws are needed to match direct sampling.
+
+\subsection{Results}
+Table~\ref{tab:results} summarizes the results. All well-behaved methods are essentially unbiased; they differ in their variance.
+
+\begin{table}[htbp]
+\centering
+\caption{Monte Carlo error of each method with $S=5000$ draws, over $R=1000$ independent runs. Actual SD = standard deviation of the estimates across runs; Est.\ MCSE = average standard error reported within a run (both $\times10^{3}$). ESS = average effective sample size. RelEff = $\Var(\text{direct})/\Var(\text{method})$.}
+\label{tab:results}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{l rrrr rrrr}
+\toprule
+ & \multicolumn{4}{c}{Posterior mean (true 0.8000)} & \multicolumn{4}{c}{$P(\theta>0.9\mid y)$ (true 0.1150)}\\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+Method & ESS & Actual SD & Est.\ MCSE & RelEff & ESS & Actual SD & Est.\ MCSE & RelEff \\
+\midrule
+Direct sampling & 5000 & 1.26 & 1.23 & 1.00 & 5000 & 4.43 & 4.51 & 1.00 \\
+\addlinespace
+IS: Prior $\BetaD(7,3)$ & 3112 & 1.36 & 1.34 & 0.86 & 3112 & 6.39 & 6.59 & 0.48 \\
+IS: Uniform $\BetaD(1,1)$ & 1499 & 1.64 & 1.65 & 0.59 & 1499 & 6.50 & 6.73 & 0.46 \\
+IS: Narrow $\BetaD(80,20)$ & 451 & 18.74 & 9.01 & $<0.01$ & 451 & 75.83 & 40.42 & $<0.01$ \\
+IS: Tail $\BetaD(18,2)$ & 1171 & 4.24 & 4.01 & 0.09 & 1171 & 4.17 & 4.13 & 1.13 \\
+\addlinespace
+MCMC: $\delta=0.02$ & 58 & 11.97 & 11.98 & 0.01 & 190 & 24.01 & 23.89 & 0.03 \\
+MCMC: $\delta=0.2$ & 1008 & 2.74 & 2.76 & 0.21 & 1286 & 8.85 & 8.95 & 0.25 \\
+MCMC: $\delta=1.0$ & 312 & 4.90 & 5.00 & 0.07 & 314 & 17.80 & 18.27 & 0.06 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Direct sampling.} Its actual error (0.00126 for the mean, 0.00443 for the tail probability) matches both the theoretical values of Section~\ref{sec:direct} and the error it reports within a single run. It is the most precise method for the posterior mean.
+
+\paragraph{Importance sampling.} The prior proposal loses little precision for the mean (RelEff 0.86) but about half for the tail probability (0.48), because relatively few of its draws fall above $0.9$. The uniform proposal is less efficient for both. The narrow proposal fails: its actual error is 15 to 17 times that of direct sampling, its estimate of the tail probability is biased downward on average (0.094 instead of 0.115), and, most importantly, its reported MCSE is only about half of the actual error. With infinite variance, a single run usually looks precise because the extreme weights have not yet occurred. The tail proposal shows that the proposal should match the \emph{quantity}, not only the posterior. For the tail probability it is slightly \emph{more} precise than direct sampling (RelEff 1.13), because it places more draws in the region that determines the answer. For the mean it is poor (RelEff 0.09), because it under-samples the bulk of the posterior.
+
+\paragraph{MCMC.} The relative efficiency of each chain closely follows its ESS divided by $S$: with $\delta=0.2$, about 1000 effective draws out of 5000 give RelEff 0.21 for the mean. Poor tuning is costly. With $\delta=0.02$, the 5000 correlated draws are worth only about 58 independent ones for the mean, and the error is nearly ten times that of direct sampling. When the autocorrelation is accounted for, the reported MCSE agrees with the actual error for all three chains. Had we ignored autocorrelation and used $\widehat\sigma_h/\sqrt S$, the reported error for $\delta=0.02$ would have been about 0.0012, roughly ten times too small.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.92\textwidth]{IMG_8075.png}
+\caption{Root mean squared error of $P(\theta>0.9\mid y)$ against the number of draws (both axes on log scale), over 1000 runs per point. The dotted line is the theoretical error of direct sampling.}
+\label{fig:convergence}
+\end{figure}
+
+\paragraph{Error as a function of the number of draws.} Figure~\ref{fig:convergence} shows that every method's error falls in parallel with the $1/\sqrt S$ line. The methods differ by a constant factor, their efficiency, not by their rate of convergence. For example, the well-tuned chain needs about four times as many draws as direct sampling to reach the same error, and the poorly tuned chain more than 30 times as many.
+
+\subsection{How many draws are needed?}
+Equations~\eqref{eq:mcse-direct} and~\eqref{eq:mc-clt} can be inverted to plan a computation. To reach a target Monte Carlo standard error $\varepsilon$, a method needs approximately
+\begin{equation}
+ S\ \approx\ \frac{\sigma_h^2}{\varepsilon^2}\cdot\frac{1}{\mathrm{RelEff}}
+ \label{eq:required-S}
+\end{equation}
+draws, where $1/\mathrm{RelEff}$ equals $\tau$ for MCMC. Suppose we want to report $P(\theta>0.9\mid y)$ with a standard error of $\varepsilon=0.001$, so that the third decimal place is meaningful. With $\sigma_h^2=0.115\times0.885=0.102$, direct sampling needs about $102{,}000$ draws. Using the relative efficiencies in Table~\ref{tab:results}, the tail proposal needs about $90{,}000$, the prior proposal about $212{,}000$, the well-tuned chain about $407{,}000$, and the chain with $\delta=0.02$ more than three million. Because of the $1/\sqrt S$ rate, each additional correct decimal place requires a hundred times more draws, so improving the efficiency of a method is often more valuable than running it longer.
+
+\subsection{Can the reported error be trusted?}
+In practice the true value is unknown, so the analyst relies on the MCSE reported from one run. We therefore checked how often the interval ``estimate $\pm\,1.96\times$ MCSE'' contained the true tail probability. For direct sampling, the prior, uniform, and tail proposals, and the chains with $\delta=0.2$ and $1.0$, the coverage was between 93.9\% and 96.0\%, close to the nominal 95\%. For the poorly mixing chain ($\delta=0.02$) it was 92.1\%, and for the narrow proposal only 60.1\%. A reported Monte Carlo error is therefore only as reliable as the assumptions behind it: finite variance for importance sampling, and adequate mixing and a correctly estimated autocorrelation time for MCMC.
+
+\section{Discussion and Limitations}
+\label{sec:discussion}
+The answer to the research question depends on what each method requires and on how well it is tuned. Direct sampling is the most precise method for typical quantities and reports its error reliably, but it requires exact posterior draws, which conjugacy rarely provides. Importance sampling can match or even exceed direct sampling when the proposal is chosen for the quantity of interest, as the tail proposal showed. However, its precision depends entirely on the proposal, and a proposal with tails that are too light gives infinite variance and a misleadingly small reported error. MCMC is the most general of the three, since it needs only the unnormalized posterior and local moves. Its draws are autocorrelated, so it is typically less precise per draw, and its precision is summarized by the effective sample size rather than the number of iterations.
+
+Three practical lessons follow. First, Monte Carlo error should always be reported together with the estimate, and for MCMC it must account for autocorrelation. Second, importance weights should be inspected: a small effective sample size or a few dominant weights is a warning that the proposal is inadequate. Third, the acceptance rate and autocorrelation of a Markov chain should guide the choice of proposal scale, and a high acceptance rate is not a sign of a good chain.
+
+The study has limitations. The posterior is one-dimensional and smooth, which favors all three methods. In high-dimensional models, direct sampling is usually impossible, importance weights tend to degenerate, and MCMC must be checked with several chains and diagnostics such as the rank-normalized $\widehat R$ \cite{vehtarietal2021}. We compared methods per draw, although the computational cost per draw differs between methods and between models. Finally, the ESS-based error estimate for MCMC assumes the chain has reached its stationary distribution; with very slow mixing, both the autocorrelation time and the error can be underestimated \cite{flegal2008}.
+
+\section{Conclusion}
+In this report, we compared direct sampling, importance sampling, and Markov chain Monte Carlo for computing the same posterior quantities, using a conjugate beta--binomial model whose exact answers were known. All three methods converge at the same rate, but their precision differs by a constant factor that is captured by the effective sample size. Direct sampling is the most precise benchmark when it is available. Importance sampling works well with a proposal that has heavy enough tails and fits the quantity of interest, and fails badly otherwise. MCMC is the most widely applicable, but autocorrelation reduces its effective sample size and its proposal must be tuned. In every case, the Monte Carlo error should be estimated and reported, using a method that reflects how the draws were generated.
+
+\begingroup
+\small
+\setstretch{1.0}
+\begin{thebibliography}{99}
+\setlength{\itemsep}{0.15em}
+\bibitem{flegal2008}
+Flegal, J. M., Haran, M., and Jones, G. L. (2008).
+Markov chain Monte Carlo: Can we trust the third significant figure?
+\emph{Statistical Science}, 23(2), 250--260.
+
+\bibitem{gelmanetal2013}
+Gelman, A., Carlin, J. B., Stern, H. S., Dunson, D. B., Vehtari, A., and Rubin, D. B. (2013).
+\emph{Bayesian Data Analysis} (3rd ed.). CRC Press.
+
+\bibitem{geyer1992}
+Geyer, C. J. (1992). Practical Markov chain Monte Carlo.
+\emph{Statistical Science}, 7(4), 473--483.
+
+\bibitem{hastings1970}
+Hastings, W. K. (1970). Monte Carlo sampling methods using Markov chains and their applications.
+\emph{Biometrika}, 57(1), 97--109.
+
+\bibitem{kish1965}
+Kish, L. (1965). \emph{Survey Sampling}. Wiley.
+
+\bibitem{metropolis1953}
+Metropolis, N., Rosenbluth, A. W., Rosenbluth, M. N., Teller, A. H., and Teller, E. (1953).
+Equation of state calculations by fast computing machines.
+\emph{The Journal of Chemical Physics}, 21(6), 1087--1092.
+
+\bibitem{owen2013}
+Owen, A. B. (2013). \emph{Monte Carlo Theory, Methods and Examples}.
+\url{https://artowen.su.domains/mc/}
+
+\bibitem{robertcasella2004}
+Robert, C. P., and Casella, G. (2004). \emph{Monte Carlo Statistical Methods} (2nd ed.). Springer.
+
+\bibitem{roberts1997}
+Roberts, G. O., Gelman, A., and Gilks, W. R. (1997).
+Weak convergence and optimal scaling of random walk Metropolis algorithms.
+\emph{The Annals of Applied Probability}, 7(1), 110--120.
+
+\bibitem{vehtarietal2021}
+Vehtari, A., Gelman, A., Simpson, D., Carpenter, B., and Bürkner, P.-C. (2021).
+Rank-normalization, folding, and localization: An improved $\widehat R$ for assessing convergence of MCMC.
+\emph{Bayesian Analysis}, 16(2), 667--718.
+\end{thebibliography}
+\endgroup
+
+\end{document}
