@@ -60,9 +60,9 @@ The marimo notebook follows the sections of `report/main.tex`, combining theoret
 
 Topics include:
 
-- **Analytical benchmark (Section 2):** Conjugate Beta–Binomial posterior with adjustable prior parameters ($a, b$), data ($n, y$), and tail threshold ($c$) to compute exact ground-truth posterior mean and tail probability.
-- **Direct Monte Carlo sampling (Section 3):** Running average and $\pm 1.96 \times \mathrm{MCSE}$ funnel across sample sizes $S$ and random seeds.
-- **Importance sampling (Section 4):** Self-normalised importance sampling across preset proposals (Prior, Uniform, Narrow, Tail) or custom $\operatorname{Beta}(a_q, b_q)$ sliders, showing weight distributions, Kish's ESS, the finite-variance check ($a_q < 2a', b_q < 2b'$), and 95% interval coverage.
+- **Analytical benchmark (Section 2):** Conjugate Beta–Binomial posterior with adjustable prior parameters ($a, b$), data ($n, y$), and tail threshold ($c$) to compute the exact posterior mean and tail probability.
+- **Direct Monte Carlo sampling (Section 3):** Running average and $\pm 1.96 \times \text{MCSE}$ funnel across sample sizes $S$ and random seeds.
+- **Importance sampling (Section 4):** Self-normalised importance sampling across preset proposals (Prior, Uniform, Narrow, Tail) or custom $\text{Beta}(a_q, b_q)$ sliders, showing weight distributions, Kish's ESS, the finite-variance check ($a_q < 2a'$, $b_q < 2b'$), and 95% interval coverage.
 - **Markov chain Monte Carlo (Section 5):** Random-walk Metropolis trace plots, autocorrelation functions, Geyer's ESS, and step-size ($\delta$) tuning vs. acceptance rate.
 - **Simulation study (Section 6):** Side-by-side comparison of all three methods across repeated independent runs, log–log RMSE convergence ($1/\sqrt{S}$), and required sample sizes for a target MCSE $\varepsilon$.
 
